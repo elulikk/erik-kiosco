@@ -7,8 +7,9 @@ import { Ionicons } from '@expo/vector-icons';
 import type { Promo } from '@/lib/api';
 import { useKiosco } from '@/lib/kiosco';
 import { precioProducto } from '@/lib/formato';
+import { useVertical } from '@/lib/pantalla';
 import { EtiquetaStock, FotoProducto, LOGO_ERIK, LOGO_MAG } from '@/componentes/ui';
-import { colores, espacio, letra, radio } from '@/lib/tema';
+import { colores, espacio, letra, radio, tam } from '@/lib/tema';
 
 const SEGUNDOS_POR_PROMO = 7;
 const MINUTOS_PROMOS = 5;
@@ -27,7 +28,7 @@ function TarjetaPromo({ promo }: { promo: Promo }) {
     >
       {p ? (
         <View style={{ width: '42%' }}>
-          <FotoProducto url={p.imagen_url} alto={240} />
+          <FotoProducto url={p.imagen_url} alto={tam(240)} />
         </View>
       ) : null}
       <View style={{ flex: 1, gap: espacio.m, justifyContent: 'center' }}>
@@ -48,6 +49,7 @@ function TarjetaPromo({ promo }: { promo: Promo }) {
 
 export default function Espera() {
   const router = useRouter();
+  const vertical = useVertical();
   const { cliente } = useKiosco();
   const [promos, setPromos] = useState<Promo[]>([]);
   const [indice, setIndice] = useState(0);
@@ -71,13 +73,20 @@ export default function Espera() {
   }, [promos.length]);
 
   const promo = promos.length ? promos[indice % promos.length] : null;
+  const toca = (
+    <View style={[estilosEspera.toca, vertical && { alignSelf: 'stretch', justifyContent: 'center' }]}>
+      <Ionicons name="hand-left-outline" size={tam(36)} color={colores.texto} />
+      <Text style={estilosEspera.tocaTexto}>Tocá la pantalla para empezar</Text>
+    </View>
+  );
 
   return (
-    <Pressable style={estilosEspera.pantalla} onPress={() => router.push('/inicio')}>
-      <View style={estilosEspera.izquierda}>
-        <Image source={LOGO_MAG} style={{ width: 240, height: 78 }} contentFit="contain" />
+    // Tocar la pantalla abre el escáner; desde ahí, «Inicio» lleva a la charla, el catálogo y el buscador
+    <Pressable style={[estilosEspera.pantalla, vertical && { flexDirection: 'column' }]} onPress={() => router.push('/escaner')}>
+      <View style={[estilosEspera.izquierda, vertical && estilosEspera.arriba]}>
+        <Image source={LOGO_MAG} style={{ width: tam(240), height: tam(78) }} contentFit="contain" />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: espacio.l }}>
-          <Image source={LOGO_ERIK} style={{ width: 96, height: 96 }} contentFit="contain" />
+          <Image source={LOGO_ERIK} style={{ width: tam(96), height: tam(96) }} contentFit="contain" />
           <View style={{ flex: 1 }}>
             <Text style={estilosEspera.hola}>Hola, soy ERIK</Text>
             <Text style={estilosEspera.subtitulo}>
@@ -85,10 +94,7 @@ export default function Espera() {
             </Text>
           </View>
         </View>
-        <View style={estilosEspera.toca}>
-          <Ionicons name="hand-left-outline" size={36} color={colores.texto} />
-          <Text style={estilosEspera.tocaTexto}>Tocá la pantalla para empezar</Text>
-        </View>
+        {vertical ? null : toca}
       </View>
       {promo ? (
         <View style={estilosEspera.derecha}>
@@ -102,32 +108,40 @@ export default function Espera() {
           ) : null}
         </View>
       ) : (
-        // Sin promos cargadas en ERIK: lo que se puede hacer en la tablet
+        // Sin promos cargadas en ERIK: lo que se puede hacer en la tablet. Parecen botones y la gente las toca,
+        // así que cada una lleva a lo suyo (el resto de la pantalla sigue abriendo el escáner)
         <View style={[estilosEspera.derecha, { gap: espacio.m }]}>
           {QUE_SE_PUEDE.map((q) => (
-            <View key={q.titulo} style={[estilosEspera.queSePuede, { borderLeftColor: q.color }]}>
-              <Ionicons name={q.icono} size={44} color={q.color} />
+            <Pressable
+              key={q.titulo}
+              onPress={() => router.push(q.ruta)}
+              style={({ pressed }) => [estilosEspera.queSePuede, { borderLeftColor: q.color }, pressed && { opacity: 0.8 }]}
+            >
+              <Ionicons name={q.icono} size={tam(44)} color={q.color} />
               <View style={{ flex: 1 }}>
                 <Text style={estilosEspera.queTitulo}>{q.titulo}</Text>
                 <Text style={estilosEspera.queDetalle}>{q.detalle}</Text>
               </View>
-            </View>
+              <Ionicons name="chevron-forward" size={tam(32)} color={colores.textoSuave} />
+            </Pressable>
           ))}
         </View>
       )}
+      {vertical ? toca : null}
     </Pressable>
   );
 }
 
 const QUE_SE_PUEDE = [
-  { icono: 'chatbubble-ellipses-outline', color: colores.erik, titulo: 'Preguntale a ERIK', detalle: '«¿Tienen cargadores para Samsung?»' },
-  { icono: 'grid-outline', color: colores.mag, titulo: 'Mirá el catálogo', detalle: 'Por rubro, con foto y precio.' },
-  { icono: 'barcode-outline', color: colores.hay, titulo: 'Escaneá un producto', detalle: 'Y mirá cuánto sale al instante.' },
+  { icono: 'chatbubble-ellipses-outline', color: colores.erik, titulo: 'Preguntale a ERIK', detalle: '«¿Tienen cargadores para Samsung?»', ruta: '/chat' },
+  { icono: 'grid-outline', color: colores.mag, titulo: 'Mirá el catálogo', detalle: 'Por rubro, con foto y precio.', ruta: '/catalogo' },
+  { icono: 'barcode-outline', color: colores.hay, titulo: 'Escaneá un producto', detalle: 'Y mirá cuánto sale al instante.', ruta: '/escaner' },
 ] as const;
 
 const estilosEspera = StyleSheet.create({
   pantalla: { flex: 1, flexDirection: 'row', backgroundColor: colores.fondo, padding: espacio.xl, gap: espacio.xl },
   izquierda: { flex: 1.15, justifyContent: 'space-between', paddingVertical: espacio.s, gap: espacio.l },
+  arriba: { flex: 0, justifyContent: 'flex-start', paddingVertical: 0 },
   derecha: { flex: 1, justifyContent: 'center', gap: espacio.l },
   hola: { color: colores.texto, fontSize: letra.titulo + 6, fontWeight: '800' },
   subtitulo: { color: colores.textoSuave, fontSize: letra.normal + 2, lineHeight: (letra.normal + 2) * 1.35 },
@@ -168,5 +182,5 @@ const estilosEspera = StyleSheet.create({
   queTitulo: { color: colores.texto, fontSize: letra.grande, fontWeight: '800' },
   queDetalle: { color: colores.textoSuave, fontSize: letra.normal },
   puntos: { flexDirection: 'row', justifyContent: 'center', gap: espacio.s },
-  punto: { width: 12, height: 12, borderRadius: 6, backgroundColor: colores.borde },
+  punto: { width: tam(12), height: 12, borderRadius: 6, backgroundColor: colores.borde },
 });

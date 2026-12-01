@@ -1,28 +1,23 @@
 // Ficha de un producto: foto grande, precio, si hay en el local, descripción y «Preguntarle a ERIK».
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ErrorApi, type Ficha } from '@/lib/api';
 import { useKiosco } from '@/lib/kiosco';
-import { precioProducto } from '@/lib/formato';
-import { Aviso, Boton, Cabecera, Cargando, EtiquetaStock, FotoProducto, estilos } from '@/componentes/ui';
-import { colores, espacio, letra, radio } from '@/lib/tema';
-
-const LARGO_MAX_DESCRIPCION = 900;
-
-function especificacionesComoLista(spec: Ficha['especificaciones']): [string, string][] {
-  if (!spec) return [];
-  if (typeof spec === 'string') return [];
-  return Object.entries(spec)
-    .filter(([, v]) => v !== null && v !== undefined && String(v).trim())
-    .slice(0, 12)
-    .map(([k, v]) => [k, String(v)]);
-}
+import { useVertical } from '@/lib/pantalla';
+import { Aviso, Boton, Cabecera, Cargando, estilos } from '@/componentes/ui';
+import { GaleriaFotos } from '@/componentes/galeria';
+import { DetalleProducto } from '@/componentes/detalle';
+import { espacio, tam } from '@/lib/tema';
 
 export default function Producto() {
   const router = useRouter();
   const { codigo } = useLocalSearchParams<{ codigo: string }>();
-  const { cliente } = useKiosco();
+  const { cliente, conexion } = useKiosco();
+  const vertical = useVertical();
+  const { height } = useWindowDimensions();
+  // Que la foto entre entera: parada deja lugar abajo para el precio; acostada, para la cabecera
+  const altoFoto = vertical ? Math.min(tam(340), height * 0.32) : Math.min(tam(460), height - tam(190));
   // El resultado queda con el código que se pidió: si cambia el código, lo viejo no se muestra
   const [resultado, setResultado] = useState<{
     codigo: string;
@@ -63,7 +58,14 @@ export default function Producto() {
         {cabecera}
         <Aviso
           icono={error.estado === 404 ? 'help-circle-outline' : 'cloud-offline-outline'}
-          titulo={error.estado === 404 ? 'Ese producto no está en el catálogo' : 'No pudimos consultar el producto'}
+          titulo={
+            error.estado !== 404
+              ? 'No pudimos consultar el producto'
+              : // Sin ERIK solo se ve la tienda online: que no esté ahí no quiere decir que no esté en el local
+                conexion === 'respaldo'
+                ? 'No lo encontramos en la tienda online'
+                : 'Ese producto no está en el catálogo'
+          }
           detalle={error.estado === 404 ? 'Consultá en el mostrador.' : `${error.texto} Consultá en el mostrador.`}
         />
       </View>
@@ -78,62 +80,17 @@ export default function Producto() {
     );
   }
 
-  const descripcion =
-    ficha.descripcion && ficha.descripcion.length > LARGO_MAX_DESCRIPCION
-      ? `${ficha.descripcion.slice(0, LARGO_MAX_DESCRIPCION).trimEnd()}…`
-      : ficha.descripcion;
-  const specs = especificacionesComoLista(ficha.especificaciones);
-
   return (
     <View style={estilos.pantalla}>
       {cabecera}
-      <View style={{ flex: 1, flexDirection: 'row', padding: espacio.xl, gap: espacio.xl }}>
-        <View style={{ flex: 1 }}>
-          <FotoProducto url={ficha.imagen_url} alto={460} />
+      <View style={{ flex: 1, flexDirection: vertical ? 'column' : 'row', padding: espacio.xl, gap: espacio.xl }}>
+        <View style={vertical ? undefined : { flex: 1 }}>
+          <GaleriaFotos ficha={ficha} alto={altoFoto} />
         </View>
-        <ScrollView style={{ flex: 1.1 }} contentContainerStyle={{ gap: espacio.m }}>
-          {ficha.marca ? <Text style={estilosFicha.marca}>{ficha.marca}</Text> : null}
-          <Text style={estilosFicha.nombre}>{ficha.nombre}</Text>
-          <Text style={estilosFicha.precio}>{precioProducto(ficha)}</Text>
-          <EtiquetaStock hay={ficha.hay_stock} />
-          <View style={{ flexDirection: 'row', gap: espacio.m, marginTop: espacio.m }}>
-            <Boton
-              texto="Preguntarle a ERIK"
-              icono="chatbubble-ellipses-outline"
-              grande
-              onPress={() => router.push({ pathname: '/chat', params: { pregunta: `Contame más sobre «${ficha.nombre}»` } })}
-            />
-          </View>
-          <Text style={[estilos.textoSuave, { marginTop: espacio.s }]}>
-            ¿Lo querés llevar? Acercate al mostrador y te lo preparamos.
-          </Text>
-          {descripcion ? (
-            <View style={estilosFicha.bloque}>
-              <Text style={estilosFicha.bloqueTitulo}>Descripción</Text>
-              <Text style={[estilos.texto, { fontSize: letra.chica + 1 }]}>{descripcion}</Text>
-            </View>
-          ) : null}
-          {specs.length ? (
-            <View style={estilosFicha.bloque}>
-              <Text style={estilosFicha.bloqueTitulo}>Características</Text>
-              {specs.map(([k, v]) => (
-                <Text key={k} style={[estilos.texto, { fontSize: letra.chica + 1 }]}>
-                  <Text style={{ color: colores.textoSuave }}>{k}: </Text>
-                  {v}
-                </Text>
-              ))}
-            </View>
-          ) : null}
+        <ScrollView style={{ flex: 1.1 }} contentContainerStyle={{ paddingBottom: espacio.l }}>
+          <DetalleProducto ficha={ficha} />
         </ScrollView>
       </View>
     </View>
   );
 }
-
-const estilosFicha = StyleSheet.create({
-  marca: { color: colores.magClaro, fontSize: letra.normal, fontWeight: '700', textTransform: 'uppercase' },
-  nombre: { color: colores.texto, fontSize: letra.titulo, fontWeight: '800', lineHeight: letra.titulo * 1.2 },
-  precio: { color: colores.texto, fontSize: letra.enorme, fontWeight: '800' },
-  bloque: { backgroundColor: colores.superficie, borderRadius: radio.m, padding: espacio.l, gap: espacio.s, marginTop: espacio.m },
-  bloqueTitulo: { color: colores.textoSuave, fontSize: letra.chica, fontWeight: '800', textTransform: 'uppercase' },
-});

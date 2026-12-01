@@ -5,9 +5,11 @@ import { StatusBar } from 'expo-status-bar';
 import { activateKeepAwakeAsync } from 'expo-keep-awake';
 import * as NavigationBar from 'expo-navigation-bar';
 import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProveedorKiosco, useKiosco } from '@/lib/kiosco';
 import { Aviso, Boton, Cargando, LOGO_ERIK, LOGO_MAG, estilos } from '@/componentes/ui';
-import { colores, espacio, letra } from '@/lib/tema';
+import { colores, espacio, letra, tam } from '@/lib/tema';
 
 // Pantallas que usa el personal: ahí no se tapan con la pausa ni con «sin conexión»
 const RUTAS_DEL_PERSONAL = ['/ajustes', '/vincular'];
@@ -16,7 +18,7 @@ function LogoQueAbreAjustes() {
   const router = useRouter();
   return (
     <Pressable onLongPress={() => router.push('/ajustes')} delayLongPress={3000} hitSlop={20}>
-      <Image source={LOGO_MAG} style={{ width: 260, height: 85 }} contentFit="contain" />
+      <Image source={LOGO_MAG} style={{ width: tam(260), height: tam(85) }} contentFit="contain" />
     </Pressable>
   );
 }
@@ -72,7 +74,7 @@ function Tapa() {
     return (
       <View style={[StyleSheet.absoluteFill, estilos.centro, { gap: espacio.xl }]}>
         <LogoQueAbreAjustes />
-        <Image source={LOGO_ERIK} style={{ width: 140, height: 140 }} contentFit="contain" />
+        <Image source={LOGO_ERIK} style={{ width: tam(140), height: tam(140) }} contentFit="contain" />
         <Text style={{ color: colores.texto, fontSize: letra.titulo, fontWeight: '700', textAlign: 'center', maxWidth: 800 }}>
           {estado.texto_pausa}
         </Text>
@@ -82,15 +84,56 @@ function Tapa() {
   return null;
 }
 
+// Sin ERIK los precios salen de la tienda online: pueden no ser los del local, así que se avisa siempre
+function FranjaRespaldo() {
+  const { conexion } = useKiosco();
+  if (conexion !== 'respaldo') return null;
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: espacio.s,
+        paddingHorizontal: espacio.l,
+        paddingVertical: espacio.s,
+        backgroundColor: colores.superficie,
+        borderTopWidth: 2,
+        borderTopColor: colores.aviso,
+      }}
+    >
+      <Ionicons name="cloud-offline-outline" size={tam(22)} color={colores.aviso} />
+      <Text style={{ color: colores.texto, fontSize: letra.chica, fontWeight: '600', flexShrink: 1 }}>
+        Sin conexión con el local: precios e info de la tienda online. Confirmalos en el mostrador.
+      </Text>
+    </View>
+  );
+}
+
 function Contenido() {
   const { registrarActividad } = useKiosco();
+  // En un celular con muesca o bordes curvos, nada queda tapado (en la tablet del mostrador es todo cero)
+  const bordes = useSafeAreaInsets();
   return (
     // Cualquier toque cuenta como actividad (el reinicio por inactividad lo usa)
-    <View style={{ flex: 1, backgroundColor: colores.fondo }} onTouchStart={registrarActividad}>
-      <Stack
-        screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colores.fondo }, animation: 'fade' }}
-      />
-      <Tapa />
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: colores.fondo,
+        paddingTop: bordes.top,
+        paddingBottom: bordes.bottom,
+        paddingLeft: bordes.left,
+        paddingRight: bordes.right,
+      }}
+      onTouchStart={registrarActividad}
+    >
+      <View style={{ flex: 1 }}>
+        <Stack
+          screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colores.fondo }, animation: 'fade' }}
+        />
+        <Tapa />
+      </View>
+      <FranjaRespaldo />
     </View>
   );
 }

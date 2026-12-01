@@ -1,5 +1,6 @@
 // Cliente de las rutas /api/v1/kiosco de ERIK (erik_api/routers/kiosco.py). Todo lo que la tablet sabe
-// del local pasa por acá; ERIK es quien le pide los datos a MAGNETO.
+// del local pasa por acá; ERIK es quien le pide los datos a MAGNETO. Sin ERIK, el respaldo de Tiendanube
+// (tiendanube.ts) devuelve un cliente con la misma forma y `origen: 'tiendanube'`.
 
 export type Producto = {
   codigo: number | null;
@@ -16,6 +17,8 @@ export type Ficha = Producto & {
   categoria: string | null;
   descripcion: string | null;
   especificaciones: Record<string, string> | string | null;
+  /** Todas las fotos (la primera es la portada). ERIK todavía no las manda; el respaldo de Tiendanube sí. */
+  imagenes?: string[] | null;
 };
 
 export type Estado = {
@@ -26,6 +29,9 @@ export type Estado = {
   tunel?: string | null; // dirección vigente del túnel ngrok (la temporal cambia en cada arranque)
   version: string;
 };
+
+/** Cantidades en stock: solo para el «modo admin» (se activa en los ajustes con el PIN). */
+export type Stock = { codigo: number | null; stock: number | null; stock_local: number | null; stock_online: number | null };
 
 export type Promo = { id: number; texto: string | null; producto: Producto | null };
 
@@ -50,8 +56,11 @@ export type PaginaCatalogo = {
   parecidos: boolean;
 };
 
+/** Respaldo sin servidor: tienda de Tiendanube y token de una app que solo lee productos. */
+export type RespaldoTiendanube = { tienda: number; token: string };
+
 // Lo que trae el QR de la pestaña «Tablet» de ERIK (erik/canal_kiosco.py → datos_vinculacion)
-export type Vinculo = { local: string[]; tunel: string | null; token: string };
+export type Vinculo = { local: string[]; tunel: string | null; token: string; tiendanube?: RespaldoTiendanube | null };
 
 export class ErrorApi extends Error {
   constructor(
@@ -98,7 +107,15 @@ export function leerVinculo(texto: string): Vinculo | null {
   const local = (Array.isArray(d.local) ? d.local : []).map(limpiarUrl).filter((u): u is string => Boolean(u));
   const tunel = limpiarUrl(d.tunel);
   if (!local.length && !tunel) return null;
-  return { local, tunel, token: d.token };
+  return { local, tunel, token: d.token, tiendanube: leerRespaldo(d.tiendanube) };
+}
+
+function leerRespaldo(valor: unknown): RespaldoTiendanube | null {
+  if (!valor || typeof valor !== 'object') return null;
+  const r = valor as Record<string, unknown>;
+  const tienda = Number(r.tienda);
+  if (!Number.isInteger(tienda) || tienda <= 0 || typeof r.token !== 'string' || !r.token.trim()) return null;
+  return { tienda, token: r.token.trim() };
 }
 
 async function conTiempo(url: string, opciones: RequestInit, ms: number): Promise<Response> {
@@ -172,6 +189,7 @@ export function crearCliente(base: string, token: string) {
 
   return {
     base,
+    origen: 'erik' as 'erik' | 'tiendanube',
     estado: () => pedir<Estado>('/estado', {}, 6000),
     promos: () => pedir<{ promos: Promo[] }>('/promos'),
     nuevaSesion: () => pedir<{ sesion_id: number }>('/sesiones', post()),
@@ -183,6 +201,7 @@ export function crearCliente(base: string, token: string) {
     productos: (q: string, offset = 0) =>
       pedir<PaginaCatalogo>(`/productos?${new URLSearchParams({ q, offset: String(offset), limite: '12' })}`),
     ficha: (codigo: number) => pedir<Ficha>(`/productos/${codigo}`),
+    stock: (codigo: number) => pedir<Stock>(`/productos/${codigo}/stock`),
     codigoBarras: (codigo: string) => pedir<Ficha>(`/codigo-barras/${encodeURIComponent(codigo)}`),
   };
 }

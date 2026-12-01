@@ -17,8 +17,10 @@ import {
   type Producto,
   type Vinculo,
 } from './api';
+import { SIN_ERIK, crearClienteTiendanube } from './tiendanube';
 
-export type Conexion = 'cargando' | 'sin-vinculo' | 'conectando' | 'conectado' | 'sin-conexion' | 'rechazado';
+// 'respaldo': ERIK no responde y la tablet usa la tienda online (Tiendanube) para catálogo, fichas y escáner
+export type Conexion = 'cargando' | 'sin-vinculo' | 'conectando' | 'conectado' | 'respaldo' | 'sin-conexion' | 'rechazado';
 
 type MensajeLocal = Mensaje & { clave: string };
 
@@ -35,6 +37,9 @@ type ContextoKiosco = {
   pensando: boolean;
   atiendePersona: boolean;
   escaneados: Escaneado[];
+  /** Modo admin: se ven las cantidades en stock. Se prende y apaga en los ajustes (con el PIN). */
+  modoAdmin: boolean;
+  cambiarModoAdmin: (activo: boolean) => Promise<void>;
   vincular: (textoQr: string) => Promise<string | null>;
   desvincular: () => Promise<void>;
   guardarPin: (pin: string) => Promise<void>;
@@ -45,19 +50,35 @@ type ContextoKiosco = {
   /** Suma lo escaneado arriba de la lista; si ya estaba, lo sube. */
   agregarEscaneado: (codigoBarras: string, producto: Producto) => void;
   vaciarEscaneados: () => void;
+  /** Pone en el escáner una lista guardada (modo admin). */
+  reemplazarEscaneados: (items: Escaneado[]) => void;
 };
 
 const Contexto = createContext<ContextoKiosco | null>(null);
 
 const CLAVE_VINCULO = 'erik_kiosco_vinculo';
 const CLAVE_PIN = 'erik_kiosco_pin';
+// Antes se llamaba «modo personal»: la clave queda igual para que la tablet no lo pierda al actualizarse
+const CLAVE_MODO_ADMIN = 'erik_kiosco_modo_personal';
 const SEGUNDOS_ESTADO = 15;
 const SEGUNDOS_REINTENTO = 10;
+// En respaldo se sigue buscando a ERIK, pero más espaciado (cada intento prueba todas las direcciones)
+const SEGUNDOS_REINTENTO_RESPALDO = 30;
 const SEGUNDOS_CHARLA = 3;
 const MAXIMO_ESCANEADOS = 60;
 
 let contadorClaves = 0;
 const claveNueva = () => `local-${Date.now()}-${contadorClaves++}`;
+
+// Sin ERIK no llegan los rubros: se usan los últimos que mandó o, si la tablet arrancó sin servidor, estos
+const ESTADO_SIN_ERIK: Estado = {
+  activo: true,
+  texto_pausa: '',
+  minutos_inactividad: 3,
+  rubros: ['Mouse', 'Teclados', 'Auriculares', 'Parlantes', 'Cargadores', 'Cables', 'Pendrives', 'Memorias',
+    'Impresoras', 'Tintas', 'Notebooks'],
+  version: '',
+};
 
 function aviso(texto: string): MensajeLocal {
   return { clave: claveNueva(), id: null, rol: 'erik', texto, productos: [] };
@@ -76,6 +97,7 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
   const [atiendePersona, setAtiendePersona] = useState(false);
   const [escaneados, setEscaneados] = useState<Escaneado[]>([]);
   const [intento, setIntento] = useState(0);
+  const [modoAdmin, setModoAdmin] = useState(false);
 
   const sesion = useRef<number | null>(null);
   const ultimoIdVisto = useRef(0);
@@ -85,8 +107,13 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
   // ─── Vínculo y conexión ─────────────────────────────────────────────────────
   useEffect(() => {
     (async () => {
-      const [guardado, pinGuardado] = await Promise.all([leer(CLAVE_VINCULO), leer(CLAVE_PIN)]);
+      const [guardado, pinGuardado, admin] = await Promise.all([
+        leer(CLAVE_VINCULO),
+        leer(CLAVE_PIN),
+        leer(CLAVE_MODO_ADMIN),
+      ]);
       setPin(pinGuardado);
+      setModoAdmin(admin === 'si');
       const v = guardado ? leerVinculo(guardado) : null;
       setVinculo(v);
       setConexion(v ? 'conectando' : 'sin-vinculo');
@@ -99,7 +126,8 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!vinculo) return;
     let vigente = true;
-    setConexion((c) => (c === 'conectado' ? c : 'conectando'));
+    // Mientras se reintenta, lo que ya andaba (ERIK o el respaldo) sigue en pantalla
+    setConexion((c) => (c === 'conectado' || c === 'respaldo' ? c : 'conectando'));
     elegirServidor(vinculo)
       .then(async (base) => {
         const nuevo = crearCliente(base, vinculo.token);
@@ -111,8 +139,18 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
       })
       .catch((e) => {
         if (!vigente) return;
-        setCliente(null);
-        setConexion(e instanceof ErrorApi && e.estado === 401 ? 'rechazado' : 'sin-conexion');
+        if (e instanceof ErrorApi && e.estado === 401) {
+          setCliente(null);
+          setConexion('rechazado');
+        } else if (vinculo.tiendanube) {
+          console.info('[kiosco] ERIK no responde: catálogo desde la tienda online');
+          setCliente((c) => (c?.origen === 'tiendanube' ? c : crearClienteTiendanube(vinculo.tiendanube!)));
+          setEstado((e) => (e ? { ...e, activo: true } : ESTADO_SIN_ERIK));
+          setConexion('respaldo');
+        } else {
+          setCliente(null);
+          setConexion('sin-conexion');
+        }
       });
     return () => {
       vigente = false;
@@ -131,16 +169,17 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
       .catch((e) => console.warn('[kiosco] No se pudo guardar la dirección nueva del túnel', e));
   }, [vinculo, estado]);
 
-  // Sin conexión: se reintenta solo cada tantos segundos
+  // Sin conexión (o con el respaldo): se reintenta solo cada tantos segundos
   useEffect(() => {
-    if (conexion !== 'sin-conexion') return;
-    const reloj = setTimeout(reconectar, SEGUNDOS_REINTENTO * 1000);
+    if (conexion !== 'sin-conexion' && conexion !== 'respaldo') return;
+    const segundos = conexion === 'respaldo' ? SEGUNDOS_REINTENTO_RESPALDO : SEGUNDOS_REINTENTO;
+    const reloj = setTimeout(reconectar, segundos * 1000);
     return () => clearTimeout(reloj);
-  }, [conexion, reconectar]);
+  }, [conexion, intento, reconectar]);
 
   // Con conexión: el estado (pausa, inactividad, rubros) se consulta seguido. Así ERIK ve la tablet «Conectada».
   useEffect(() => {
-    if (!cliente) return;
+    if (!cliente || cliente.origen !== 'erik') return;
     const reloj = setInterval(() => {
       cliente
         .estado()
@@ -168,6 +207,11 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
     setCliente(null);
     setEstado(null);
     setConexion('sin-vinculo');
+  }, []);
+
+  const cambiarModoAdmin = useCallback(async (activo: boolean) => {
+    await guardar(CLAVE_MODO_ADMIN, activo ? 'si' : 'no');
+    setModoAdmin(activo);
   }, []);
 
   const guardarPin = useCallback(async (nuevo: string) => {
@@ -211,6 +255,10 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
   }, []);
 
   const vaciarEscaneados = useCallback(() => setEscaneados([]), []);
+  const reemplazarEscaneados = useCallback((items: Escaneado[]) => {
+    ultimaActividad.current = Date.now();
+    setEscaneados(items.slice(0, MAXIMO_ESCANEADOS));
+  }, []);
 
   const sumarDelServidor = useCallback((nuevos: Mensaje[]) => {
     const agregar: MensajeLocal[] = [];
@@ -230,6 +278,13 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
       if (!limpio || !cliente || pensando) return;
       registrarActividad();
       setMensajes((previos) => [...previos, { clave: claveNueva(), id: null, rol: 'cliente', texto: limpio, productos: [] }]);
+      if (cliente.origen === 'tiendanube') {
+        setMensajes((p) => [
+          ...p,
+          aviso(`${SIN_ERIK} Mientras tanto podés buscar en el catálogo o escanear un producto, o consultar en el mostrador.`),
+        ]);
+        return;
+      }
       setPensando(true);
       try {
         for (let vuelta = 0; vuelta < 2; vuelta++) {
@@ -267,7 +322,7 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
 
   // Lo que escribe un vendedor desde ERIK llega por acá
   useEffect(() => {
-    if (!cliente) return;
+    if (!cliente || cliente.origen !== 'erik') return;
     const reloj = setInterval(() => {
       const abierta = sesion.current;
       if (!abierta) return;
@@ -310,6 +365,8 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
       pensando,
       atiendePersona,
       escaneados,
+      modoAdmin,
+      cambiarModoAdmin,
       vincular,
       desvincular,
       guardarPin,
@@ -319,9 +376,11 @@ export function ProveedorKiosco({ children }: { children: ReactNode }) {
       reiniciar,
       agregarEscaneado,
       vaciarEscaneados,
+      reemplazarEscaneados,
     }),
-    [conexion, cliente, estado, vinculo, pin, mensajes, pensando, atiendePersona, escaneados, vincular, desvincular,
-      guardarPin, reconectar, registrarActividad, enviarMensaje, reiniciar, agregarEscaneado, vaciarEscaneados],
+    [conexion, cliente, estado, vinculo, pin, mensajes, pensando, atiendePersona, escaneados, modoAdmin,
+      cambiarModoAdmin, vincular, desvincular,
+      guardarPin, reconectar, registrarActividad, enviarMensaje, reiniciar, agregarEscaneado, vaciarEscaneados, reemplazarEscaneados],
   );
 
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;

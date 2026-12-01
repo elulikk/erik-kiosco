@@ -4,13 +4,15 @@ import { useState } from 'react';
 import { Platform, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useKiosco } from '@/lib/kiosco';
+import { useVertical } from '@/lib/pantalla';
 import { CamaraLectora } from '@/componentes/camara';
 import { Boton, Cabecera, estilos } from '@/componentes/ui';
-import { colores, espacio, letra, radio } from '@/lib/tema';
+import { colores, espacio, letra, radio, tam } from '@/lib/tema';
 
 export default function Vincular() {
   const router = useRouter();
   const { vincular, vinculo } = useKiosco();
+  const vertical = useVertical();
   const [error, setError] = useState<string | null>(null);
   const [pegado, setPegado] = useState('');
   const [listo, setListo] = useState(false);
@@ -39,7 +41,7 @@ export default function Vincular() {
           ) : null
         }
       />
-      <View style={{ flex: 1, flexDirection: 'row' }}>
+      <View style={{ flex: 1, flexDirection: vertical ? 'column' : 'row' }}>
         <View style={{ flex: 1, padding: espacio.xl, gap: espacio.l, justifyContent: 'center' }}>
           <Text style={estilos.titulo}>Escaneá el QR de ERIK</Text>
           <Text style={estilos.textoSuave}>
@@ -67,7 +69,7 @@ export default function Vincular() {
                 style={{
                   color: colores.texto,
                   fontSize: letra.chica,
-                  minHeight: 120,
+                  minHeight: tam(120),
                   backgroundColor: colores.superficie,
                   borderRadius: radio.m,
                   padding: espacio.m,
